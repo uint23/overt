@@ -3,24 +3,13 @@
 #include <string.h>
 #include <ctype.h>
 
-void trim(char* s)
+void decode_unicode(char *s);
+void search(const char *q);
+void strip_newline(char *s);
+void trim(char* s);
+
+void decode_unicode(char *s)
 {
-	char* p = s;
-	while (*p && isspace(*p))
-		p++;
-	if (p != s)
-		memmove(s, p, strlen(p)+1);
-
-	size_t len = strlen(s);
-	while (len > 0 && isspace(s[len-1]))
-		s[--len] = '\0';
-}
-
-void strip_newline(char *s) {
-	s[strcspn(s, "\n")] = '\0';
-}
-
-void decode_unicode(char *s) {
 	char out[8192];
 	int j = 0;
 
@@ -138,6 +127,24 @@ void search(const char *q)
 
 	if (count == 0)
 		printf("No results.\n");
+}
+
+void strip_newline(char *s)
+{
+	s[strcspn(s, "\n")] = '\0';
+}
+
+void trim(char* s)
+{
+	char* p = s;
+	while (*p && isspace(*p))
+		p++;
+	if (p != s)
+		memmove(s, p, strlen(p)+1);
+
+	size_t len = strlen(s);
+	while (len > 0 && isspace(s[len-1]))
+		s[--len] = '\0';
 }
 
 int main(void)
