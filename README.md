@@ -40,4 +40,4 @@
 # extra
 
 - you can strip the binary even further with the strip command
-- this readme is 23 lines shorter than the actual code
+- this readme is too many lines shorter than the actual code :(
