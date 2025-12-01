@@ -80,78 +80,122 @@ void decode_unicode(char *s)
 void search(const char *q)
 {
 	char cmd[2048];
-
-	/* faster searching method */
-	snprintf(cmd, sizeof(cmd), "yt-dlp --flat-playlist --dump-json \"ytsearch20:%s\" 2>/dev/null", q);
-
-	FILE *fp = popen(cmd, "r");
-	if (!fp) {
-		printf("search failed!\n");
-		return;
-	}
-
-	printf("\nresults for: '%s'\n\n", q);
-
 	char buf[8192];
+	char titles[64][512];
+	char urls[64][1024];
 	int count = 0;
+	int limit = 20;
 
-	while (fgets(buf, sizeof(buf), fp)) {
-		char *title = strstr(buf, "\"title\":");
-		char *url = strstr(buf, "\"url\":");
+	/* allow searching more */
+	for (;;) {
+		snprintf(cmd, sizeof(cmd), "yt-dlp --flat-playlist --dump-json \"ytsearch%d:%s\" 2>/dev/null", limit, q);
 
-		if (!title || !url)
-			continue;
-
-		/* extract title */
-		title = strchr(title, ':');
-		title++;
-		while (*title==' '||*title=='\"')
-			title++;
-
-		char *end_title = strchr(title, '"');
-		if (!end_title)
-			continue;
-
-		*end_title = 0;
-
-		/* extract url */
-		url = strchr(url, ':');
-		url++;
-		while (*url==' '||*url=='\"')
-			url++;
-
-		char *end_url = strchr(url, '"');
-		if (!end_url)
-			continue;
-
-		*end_url = 0;
-
-		/* unescape escaped slashes in url (https:\/\/... -> https://...) */
-		for (char *u = url; *u; u++) {
-			if (u[0] == '\\' && u[1] == '/') {
-				memmove(u, u+1, strlen(u)); /* remove the backslash */
-			}
+		FILE *fp = popen(cmd, "r");
+		if (!fp) {
+			printf("search failed!\n");
+			return;
 		}
 
-		decode_unicode(title);
+		count = 0;
 
-		/* determine whether we need to prepend */
-		char fullurl[1024];
-		if (strncmp(url, "http", 4) == 0)
-			snprintf(fullurl, sizeof(fullurl), "%s", url);
-		else
-			snprintf(fullurl, sizeof(fullurl), "https://www.youtube.com%s", url);
+		while (fgets(buf, sizeof(buf), fp)) {
+			char *title = strstr(buf, "\"title\":");
+			char *url = strstr(buf, "\"url\":");
+			if (!title || !url)
+				continue;
 
-		printf("%d. %s\n    %s\n\n", ++count, title, fullurl);
+			/* extract title */
+			title = strchr(title, ':');
+			title++;
+			while (*title==' '||*title=='\"')
+				title++;
 
-		if (count >= 20)
-			break;
+			char *end_title = strchr(title, '"');
+			if (!end_title)
+				continue;
+			*end_title = 0;
+
+			/* extract url */
+			url = strchr(url, ':');
+			url++;
+			while (*url==' '||*url=='\"')
+				url++;
+
+			char *end_url = strchr(url, '"');
+			if (!end_url)
+				continue;
+			*end_url = 0;
+
+			/* unescape \/ */
+			for (char *u = url; *u; u++) {
+				if (u[0] == '\\' && u[1] == '/') {
+					memmove(u, u+1, strlen(u));
+				}
+			}
+
+			decode_unicode(title);
+
+			/* full url logic */
+			if (strncmp(url, "http", 4) == 0)
+				snprintf(urls[count], sizeof(urls[count]), "%s", url);
+			else
+				snprintf(urls[count], sizeof(urls[count]), "https://www.youtube.com%s", url);
+
+			snprintf(titles[count], sizeof(titles[count]), "%s", title);
+
+			if (++count >= limit)
+				break;
+		}
+
+		pclose(fp);
+
+		if (count == 0) {
+			printf("No results.\n");
+			return;
+		}
+
+		printf("\nresults for: '%s' (showing %d)\n\n", q, count);
+
+		for (int i = 0; i < count; i++) {
+			printf("%d. %s\n    %s\n\n", i+1, titles[i], urls[i]);
+		}
+
+		/* prompt */
+		printf("select (1-%d), m for more, or 0 to cancel: ", count);
+
+		char input[32];
+		if (!fgets(input, sizeof(input), stdin))
+			return;
+
+		strip_newline(input);
+
+		/* more results */
+		if (input[0] == 'm' || input[0] == 'M') {
+			if (limit >= 60) { /* safety */
+				printf("maximum results loaded.\n");
+				continue;
+			}
+			limit += 20;
+			continue;
+		}
+
+		/* cancel */
+		if (input[0] == '0')
+			return;
+
+		/* number selection */
+		int sel = atoi(input);
+		if (sel > 0 && sel <= count) {
+			char cmd2[2048];
+			snprintf(
+				cmd2, sizeof(cmd2), "mpv --cache=yes --cache-secs=30 --demuxer-max-back-bytes=200M \"%s\" 2>/dev/null", urls[sel-1]
+			);
+			system(cmd2);
+			return;
+		}
+
+		printf("invalid selection.\n");
 	}
-
-	pclose(fp);
-
-	if (count == 0)
-		printf("No results.\n");
 }
 
 void strip_newline(char *s)
@@ -199,7 +243,9 @@ int main(void)
 		}
 		else if (!strcmp(cmd, "watch") && arg) {
 			char wcmd[1024];
-			snprintf(wcmd, sizeof(wcmd), "mpv \"%s\" 2>/dev/null", arg);
+			snprintf(
+				wcmd, sizeof(wcmd), "mpv --cache=yes --cache-secs=30 --demuxer-max-back-bytes=200M \"%s\" 2>/dev/null", arg
+			);
 			system(wcmd);
 		}
 		else if (!strcmp(cmd, "download") && arg) {
