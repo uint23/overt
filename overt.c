@@ -1,66 +1,185 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 #include <ctype.h>
 
-void trim(char *str) {
-    char *start = str;
-    while(*start && isspace(*start)) start++;
-    char *end = str + strlen(str) - 1;
-    while(end > str && isspace(*end)) end--;
-    *(end + 1) = '\0';
-    if(start != str) memmove(str, start, strlen(start) + 1);
+void trim(char* s)
+{
+	char* p = s;
+	while (*p && isspace(*p))
+		p++;
+	if (p != s)
+		memmove(s, p, strlen(p)+1);
+
+	size_t len = strlen(s);
+	while (len > 0 && isspace(s[len-1]))
+		s[--len] = '\0';
 }
 
-int main(){
-    char l[1024],*c,*a;
-    printf("Welcome to Overt!\nType `help` for commands.\n");
-    while(printf("\033[32mON\033[0m> "),fgets(l,sizeof(l),stdin)){
-        l[strcspn(l,"\n")]=0;
-        if(!(c=strtok(l," ")))continue;
-        a=strtok(NULL,"");
-        if(a) trim(a);
-        if(!strcmp(c,"help"))printf("search <query>\nwatch <url>\ndownload <url>\nquit\n");
-        else if(!strcmp(c,"search")&&a){
-            char cmd[1024];
-            snprintf(cmd,sizeof(cmd),"yt-dlp \"ytsearch9:%s\" --print \"%%(title)s Channel - %%(channel)s Link - %%(webpage_url)s\" 2>/dev/null",a);
-            FILE *fp = popen(cmd, "r");
-            if(fp){
-                char line[512];
-                int count = 0;
-                while(fgets(line,sizeof(line),fp)){
-                    line[strcspn(line,"\n")]=0;
-                    printf("%s\n\n",line);
-                    count++;
-                    if(count % 3 == 0 && count < 9){
-                        printf("Continue? (\033[32my\033[0m/\033[31mn\033[0m): ");
-                        char r[256];
-                        if(fgets(r,sizeof(r),stdin)){
-                            // Clear any remaining input in stdin
-                            if(!strchr(r,'\n')){
-                                int ch;
-                                while((ch=getchar())!='\n'&&ch!=EOF);
-                            }
-                            if(r[0]=='n'||r[0]=='N')break;
-                        }
-                    }
-                }
-                pclose(fp);
-            }
-        }
-        else if(!strcmp(c,"watch")&&a){
-            char cmd[512];
-            snprintf(cmd,sizeof(cmd),"mpv \"%s\" 2>/dev/null",a);
-            system(cmd);
-        }
-        else if(!strcmp(c,"download")&&a){
-            char cmd[512];
-            snprintf(cmd,sizeof(cmd),"yt-dlp \"%s\" 2>/dev/null",a);
-            system(cmd);
-        }
-        else if(!strcmp(c,"quit"))break;
-        else printf("What?\n");
-    }
-    return 0;
+void strip_newline(char *s) {
+	s[strcspn(s, "\n")] = '\0';
+}
+
+void decode_unicode(char *s) {
+	char out[8192];
+	int j = 0;
+
+	for (int i = 0; s[i] && j < (int)sizeof(out)-4; ) {
+		if (s[i] == '\\' && s[i+1] == 'u') {
+			char hex1[5] = { s[i+2], s[i+3], s[i+4], s[i+5], 0 };
+			int code1 = strtol(hex1, NULL, 16);
+
+			/* check surrogate paris */
+			if (code1 >= 0xD800 && code1 <= 0xDBFF && s[i+6] == '\\' && s[i+7] == 'u') {
+				char hex2[5] = { s[i+8], s[i+9], s[i+10], s[i+11], 0 };
+				int code2 = strtol(hex2, NULL, 16);
+
+				if (code2 >= 0xDC00 && code2 <= 0xDFFF) {
+					int full = 0x10000 + ((code1 - 0xD800) << 10) + (code2 - 0xDC00);
+
+					/* encode to UTF-8 */
+					out[j++] = 0xF0 | (full >> 18);
+					out[j++] = 0x80 | ((full >> 12) & 0x3F);
+					out[j++] = 0x80 | ((full >> 6) & 0x3F);
+					out[j++] = 0x80 | (full & 0x3F);
+
+					i += 12;  /* skip both \u.... sequences */
+					continue;
+				}
+			}
+
+			/* BMP char */
+			if (code1 < 0x80) out[j++] = code1;
+			else if (code1 < 0x800) {
+				out[j++] = 0xC0 | (code1 >> 6);
+				out[j++] = 0x80 | (code1 & 0x3F);
+			}
+			else {
+				out[j++] = 0xE0 | (code1 >> 12);
+				out[j++] = 0x80 | ((code1 >> 6) & 0x3F);
+				out[j++] = 0x80 | (code1 & 0x3F);
+			}
+			i += 6;
+		}
+		else {
+			out[j++] = s[i++];
+		}
+	}
+
+	out[j] = 0;
+	strcpy(s, out);
+}
+
+void search(const char *q)
+{
+	char cmd[2048];
+
+	/* faster searching method */
+	snprintf(cmd, sizeof(cmd), "yt-dlp --flat-playlist --dump-json \"ytsearch20:%s\" 2>/dev/null", q);
+
+	FILE *fp = popen(cmd, "r");
+	if (!fp) {
+		printf("search failed!\n");
+		return;
+	}
+
+	printf("\nresults for: '%s'\n\n", q);
+
+	char buf[8192];
+	int count = 0;
+
+	while (fgets(buf, sizeof(buf), fp)) {
+		char *title = strstr(buf, "\"title\":");
+		char *url = strstr(buf, "\"url\":");
+
+		if (!title || !url)
+			continue;
+
+		/* extract title */
+		title = strchr(title, ':');
+		title++;
+		while (*title==' '||*title=='\"')
+			title++;
+
+		char *end_title = strchr(title, '"');
+		if (!end_title)
+			continue;
+
+		*end_title = 0;
+
+		/* extract url */
+		url = strchr(url, ':');
+		url++;
+		while (*url==' '||*url=='\"')
+			url++;
+
+		char *end_url = strchr(url, '"');
+		if (!end_url)
+			continue;
+
+		*end_url = 0;
+
+		decode_unicode(title);
+
+		/* determine whether we need to prepend */
+		char fullurl[1024];
+		if (strncmp(url, "http", 4) == 0)
+			snprintf(fullurl, sizeof(fullurl), "%s", url);
+		else
+			snprintf(fullurl, sizeof(fullurl), "https://www.youtube.com%s", url);
+
+		printf("%d. %s\n    %s\n\n", ++count, title, fullurl);
+
+		if (count >= 20)
+			break;
+	}
+
+	pclose(fp);
+
+	if (count == 0)
+		printf("No results.\n");
+}
+
+int main(void)
+{
+	char line[1024];
+	char* cmd;
+	char* arg;
+
+	printf("Welcome to Overt!\nType `help` for commands.\n");
+
+	while (printf("\033[32mON\033[0m> "), fgets(line, sizeof(line), stdin)) {
+		strip_newline(line);
+
+		cmd = strtok(line, " ");
+		if (!cmd)
+			continue;
+
+		arg = strtok(NULL, "");
+		if (arg)
+			trim(arg);
+
+		if (!strcmp(cmd, "help")) {
+			printf("search <query>\nwatch <url>\ndownload <url>\nquit\n");
+		}
+		else if (!strcmp(cmd, "search") && arg) {
+			search(arg);
+		}
+		else if (!strcmp(cmd, "watch") && arg) {
+			char wcmd[1024];
+			snprintf(wcmd, sizeof(wcmd), "mpv \"%s\" 2>/dev/null", arg);
+			system(wcmd);
+		}
+		else if (!strcmp(cmd, "download") && arg) {
+			char dcmd[1024];
+			snprintf(dcmd, sizeof(dcmd), "yt-dlp \"%s\" 2>/dev/null", arg);
+			system(dcmd);
+		}
+		else if (!strcmp(cmd, "quit")) {
+			break;
+		}
+		else {
+			printf("unknown command.\n");
+		}
+	}
 }
