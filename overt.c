@@ -10,6 +10,24 @@ void trim(char* s);
 
 void decode_unicode(char *s)
 {
+	/* collapse double escapes: \\u.... -> \u.... */
+	{
+		char tmp[8192];
+		int j = 0;
+
+		for (int i = 0; s[i] && j < (int)sizeof(tmp)-1; i++) {
+			if (s[i] == '\\' && s[i+1] == '\\' && s[i+2] == 'u') {
+				tmp[j++] = '\\';
+				tmp[j++] = 'u';
+				i += 1; /* skip one slash */
+			} else {
+				tmp[j++] = s[i];
+			}
+		}
+		tmp[j] = 0;
+		strcpy(s, tmp);
+	}
+
 	char out[8192];
 	int j = 0;
 
@@ -32,7 +50,7 @@ void decode_unicode(char *s)
 					out[j++] = 0x80 | ((full >> 6) & 0x3F);
 					out[j++] = 0x80 | (full & 0x3F);
 
-					i += 12;  /* skip both \u.... sequences */
+					i += 12; /* skip both \u.... sequences */
 					continue;
 				}
 			}
@@ -107,6 +125,13 @@ void search(const char *q)
 			continue;
 
 		*end_url = 0;
+
+		/* unescape escaped slashes in url (https:\/\/... -> https://...) */
+		for (char *u = url; *u; u++) {
+			if (u[0] == '\\' && u[1] == '/') {
+				memmove(u, u+1, strlen(u)); /* remove the backslash */
+			}
+		}
 
 		decode_unicode(title);
 
