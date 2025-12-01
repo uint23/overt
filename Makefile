@@ -1,7 +1,7 @@
 CC = cc
-CFLAGS  = -std=c99 -Wall -Wextra -Os
-PREFIX  = /usr/local
-BINDIR  = $(PREFIX)/bin
+CFLAGS = -std=c99 -Wall -Wextra -Os -D_POSIX_C_SOURCE=200809L
+PREFIX = /usr/local
+BINDIR = $(PREFIX)/bin
 
 all: overt
 
